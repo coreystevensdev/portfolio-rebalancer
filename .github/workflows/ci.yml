@@ -58,18 +58,33 @@ jobs:
             echo "dotnet runs $n, the README badge does not say so. Update it."; exit 1; }
           echo "README agrees with dotnet: $n"
 
-      - name: Line coverage holds above the floor
+      # Floors, not targets. Measured 2026-12-01: line 96.19%, branch 71.27%.
+      #
+      # Line was 90 when this gate went in, chosen before the rest of the fleet
+      # settled on a point under measured. Six points of slack meant a real
+      # regression could land green, so it is 95 now.
+      #
+      # Branch was in the report all along and gated by nothing, which is the
+      # weaker number by 25 points and the one where an untested conditional
+      # shows up first.
+      - name: Coverage holds above the floors
         run: |
-          FLOOR=90
+          LINE_FLOOR=95
+          BRANCH_FLOOR=70
           xml=$(find /tmp/coverage -name 'coverage.cobertura.xml' | head -1)
           [ -n "$xml" ] || { echo "no cobertura report; did --collect run?"; exit 1; }
-          # First line-rate in the file is the root <coverage> element, the overall rate.
-          rate=$(grep -o 'line-rate="[0-9.]*"' "$xml" | head -1 | grep -o '[0-9.]*')
-          [ -n "$rate" ] || { echo "no line-rate in $xml"; exit 1; }
-          pct=$(awk -v r="$rate" 'BEGIN{printf "%.2f", r*100}')
-          echo "line coverage ${pct}% (floor ${FLOOR}%)"
-          awk -v p="$pct" -v f="$FLOOR" 'BEGIN{exit !(p+0 >= f+0)}' || {
-            echo "coverage fell below the floor"; exit 1; }
+          # First match is the root <coverage> element, which carries the overall rates.
+          fail=0
+          for pair in "line:$LINE_FLOOR" "branch:$BRANCH_FLOOR"; do
+            counter="${pair%%:*}"; floor="${pair##*:}"
+            rate=$(grep -o "${counter}-rate=\"[0-9.]*\"" "$xml" | head -1 | grep -o '[0-9.]*')
+            [ -n "$rate" ] || { echo "no ${counter}-rate in $xml"; exit 1; }
+            pct=$(awk -v r="$rate" 'BEGIN{printf "%.2f", r*100}')
+            echo "${counter} coverage ${pct}% (floor ${floor}%)"
+            awk -v p="$pct" -v f="$floor" 'BEGIN{exit !(p+0 >= f+0)}' || {
+              echo "  ${counter} coverage fell below the floor"; fail=1; }
+          done
+          [ "$fail" = 0 ] || exit 1
 
       - name: Upload coverage report
         if: always()
