@@ -34,9 +34,15 @@ jobs:
       - name: Test
         # pipefail because tee would otherwise hand back its own exit status and
         # a failing suite would report success.
+        #
+        # Coverage rides on this run rather than a second one, for the same
+        # reason the badge check below reads the log: a second dotnet test
+        # re-pulls the postgres testcontainer and roughly doubles the job.
         run: |
           set -o pipefail
-          dotnet test --no-build -c Release --verbosity normal | tee /tmp/dotnet-test.log
+          dotnet test --no-build -c Release --verbosity normal \
+            --collect:"XPlat Code Coverage" \
+            --results-directory /tmp/coverage | tee /tmp/dotnet-test.log
         env:
           # TestContainers pulls postgres:16-alpine -- Docker is available on ubuntu-latest.
           DOTNET_ENVIRONMENT: Test
@@ -51,6 +57,27 @@ jobs:
           grep -q "tests-$n-brightgreen" README.md || {
             echo "dotnet runs $n, the README badge does not say so. Update it."; exit 1; }
           echo "README agrees with dotnet: $n"
+
+      - name: Line coverage holds above the floor
+        run: |
+          FLOOR=90
+          xml=$(find /tmp/coverage -name 'coverage.cobertura.xml' | head -1)
+          [ -n "$xml" ] || { echo "no cobertura report; did --collect run?"; exit 1; }
+          # First line-rate in the file is the root <coverage> element, the overall rate.
+          rate=$(grep -o 'line-rate="[0-9.]*"' "$xml" | head -1 | grep -o '[0-9.]*')
+          [ -n "$rate" ] || { echo "no line-rate in $xml"; exit 1; }
+          pct=$(awk -v r="$rate" 'BEGIN{printf "%.2f", r*100}')
+          echo "line coverage ${pct}% (floor ${FLOOR}%)"
+          awk -v p="$pct" -v f="$FLOOR" 'BEGIN{exit !(p+0 >= f+0)}' || {
+            echo "coverage fell below the floor"; exit 1; }
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: /tmp/coverage/**/coverage.cobertura.xml
+          if-no-files-found: error
 
   helm-lint:
     name: Helm Lint
