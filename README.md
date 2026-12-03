@@ -1,7 +1,7 @@
 # Portfolio Rebalancer
 
 ![CI](https://github.com/coreystevensdev/portfolio-rebalancer/actions/workflows/ci.yml/badge.svg)
-![48 tests](https://img.shields.io/badge/tests-48-brightgreen)
+![56 tests](https://img.shields.io/badge/tests-56-brightgreen)
 
 A REST API for investment portfolio drift detection and rebalancing order generation. Given a portfolio's target allocation and current market prices, it calculates drift per position and generates buy/sell orders to restore balance.
 
@@ -133,7 +133,7 @@ jwt encode --secret "your-secret" --sub "user-id-1"
 dotnet test
 ```
 
-Tests: 24 unit (domain logic, no DB) + 24 integration (real PostgreSQL via TestContainers), which is the 48 the badge reports. Counted by namespace from `dotnet test --list-tests`, because a `[Theory]` counts once in the source and once per case in the runner, which is how an earlier version of this sentence ended up claiming 18 and 41 against a badge of 42. CI fails the build when the badge disagrees with the runner's total. Nothing checks this sentence.
+Tests: 24 unit (domain logic, no DB) + 32 integration (real PostgreSQL via TestContainers), which is the 56 the badge reports. Counted by namespace from `dotnet test --list-tests`, because a `[Theory]` counts once in the source and once per case in the runner, which is how an earlier version of this sentence ended up claiming 18 and 41 against a badge of 42. CI fails the build when the badge disagrees with the runner's total. Nothing checks this sentence.
 
 Coverage is collected on that same run, not a second one, because a second `dotnet test` re-pulls the testcontainer and roughly doubles the job. CI prints both rates, fails below a 95% line floor or a 70% branch floor, and uploads the Cobertura report as an artifact. **The floors are the claim, not the figures.** They were 96.19% line and 71.27% branch when last measured, and those numbers are deliberately not pinned here or in a badge: unlike the test count they move with almost any commit, so a README figure would be stale more often than not.
 

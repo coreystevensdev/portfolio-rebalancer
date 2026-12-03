@@ -69,8 +69,12 @@ jobs:
       # shows up first.
       - name: Coverage holds above the floors
         run: |
-          LINE_FLOOR=95
-          BRANCH_FLOOR=70
+          LINE_FLOOR=98
+          BRANCH_FLOOR=78
+          # Measured 2026-12-02 after AddHolding got tests: line 98.42,
+          # branch 78.72. The endpoint had one test and it asserted a demo
+          # token is refused, which returns before the handler runs, so the
+          # owner scoping and the duplicate-ticker guard had never executed.
           xml=$(find /tmp/coverage -name 'coverage.cobertura.xml' | head -1)
           [ -n "$xml" ] || { echo "no cobertura report; did --collect run?"; exit 1; }
           # First match is the root <coverage> element, which carries the overall rates.
