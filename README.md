@@ -9,6 +9,13 @@ A REST API for investment portfolio drift detection and rebalancing order genera
 
 Deployed from `main` on every push (see [Deployment](#deployment)), or spin up locally with `docker compose up`.
 
+## Engineering at a glance
+
+- ASP.NET Core, MediatR CQRS, EF Core and isolated domain calculations.
+- JWT-scoped holdings and PostgreSQL integration tests.
+- CI coverage floors: 98% line and 78% branch.
+- Proposed orders only; tolerance-based plans are not necessarily cash-neutral.
+
 ## Problem
 
 Maintaining a target asset allocation requires periodic rebalancing as market prices shift positions away from their targets. Doing this manually across multiple portfolios is error-prone: it requires computing weighted values, comparing to targets, and sizing orders correctly while selling before buying.
@@ -135,9 +142,9 @@ dotnet test
 
 Tests: 24 unit (domain logic, no DB) + 32 integration (real PostgreSQL via TestContainers), which is the 56 the badge reports. Counted by namespace from `dotnet test --list-tests`, because a `[Theory]` counts once in the source and once per case in the runner, which is how an earlier version of this sentence ended up claiming 18 and 41 against a badge of 42. CI fails the build when the badge disagrees with the runner's total. Nothing checks this sentence.
 
-Coverage is collected on that same run, not a second one, because a second `dotnet test` re-pulls the testcontainer and roughly doubles the job. CI prints both rates, fails below a 95% line floor or a 70% branch floor, and uploads the Cobertura report as an artifact. **The floors are the claim, not the figures.** They were 96.19% line and 71.27% branch when last measured, and those numbers are deliberately not pinned here or in a badge: unlike the test count they move with almost any commit, so a README figure would be stale more often than not.
+Coverage is collected on that same run, not a second one, because a second `dotnet test` re-pulls the testcontainer and roughly doubles the job. CI prints both rates, fails below a 98% line floor or a 78% branch floor, and uploads the Cobertura report as an artifact. **The floors are the claim, not the figures.** Measured coverage is reported in CI rather than pinned here or in a badge, because it changes with commits.
 
-Branch is 25 points below line, which is where an untested conditional shows up first, and it was in the Cobertura report all along with nothing gating it. The line floor started at 90, which left six points of slack a real regression could have landed inside. `coverlet.collector` had been declared and never invoked before any of this, so the numbers existed and nothing could see them.
+Historically, branch coverage was 25 points below line, which is where an untested conditional shows up first, and it was in the Cobertura report all along with nothing gating it. The line floor started at 90, which left six points of slack a real regression could have landed inside. `coverlet.collector` had been declared and never invoked before any of this, so the numbers existed and nothing could see them.
 
 Three decisions have their own records: [MediatR over controllers](docs/adr/ADR-001-mediatr-over-controllers.md), [TestContainers over SQLite](docs/adr/ADR-002-testcontainers-over-sqlite.md), and [per-column numeric scale](docs/adr/ADR-003-numeric-precision-for-financial-values.md).
 
