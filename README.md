@@ -3,26 +3,17 @@
 ![CI](https://github.com/coreystevensdev/portfolio-rebalancer/actions/workflows/ci.yml/badge.svg)
 ![56 tests](https://img.shields.io/badge/tests-56-brightgreen)
 
-A REST API for investment portfolio drift detection and rebalancing order generation. Given a portfolio's target allocation and current market prices, it calculates drift per position and generates buy/sell orders to restore balance.
+Portfolio Rebalancer is a C# REST API for tracking investment holdings, measuring allocation drift and generating proposed rebalancing orders. It uses ASP.NET Core, MediatR and PostgreSQL, with financial calculations isolated from the web framework.
 
-**[Try it: rebalancer.coreystevens.dev](https://rebalancer.coreystevens.dev/)**: the page holds a real bearer token, so opening a second tab gets a different user who cannot read the first one's holdings. Swagger is at [/swagger](https://rebalancer.coreystevens.dev/swagger).
+[Live demo](https://rebalancer.coreystevens.dev/) · [Swagger API](https://rebalancer.coreystevens.dev/swagger)
 
-Deployed from `main` on every push (see [Deployment](#deployment)), or spin up locally with `docker compose up`.
+## Features
 
-## Engineering at a glance
-
-- ASP.NET Core, MediatR CQRS, EF Core and isolated domain calculations.
-- JWT-scoped holdings and PostgreSQL integration tests.
-- CI coverage floors: 98% line and 78% branch.
-- Proposed orders only; tolerance-based plans are not necessarily cash-neutral.
-
-## Problem
-
-Maintaining a target asset allocation requires periodic rebalancing as market prices shift positions away from their targets. Doing this manually across multiple portfolios is error-prone: it requires computing weighted values, comparing to targets, and sizing orders correctly while selling before buying.
-
-## Solution
-
-A stateful REST API that persists portfolio definitions (target allocations, drift tolerance) and purchase history (lots with cost basis), then computes drift and generates orders on demand. Sells are always sequenced before buys, which is an ordering guarantee and not a funding one: only out-of-band positions trade, so an in-band overweight is never sold and the plan can need outside cash.
+- Store target allocations, drift tolerances and purchase lots.
+- Calculate position weights and drift using supplied prices.
+- Generate proposed buy and sell orders and retain rebalancing history.
+- Scope portfolio access to the authenticated user through JWT claims.
+- Create isolated demo sessions with seeded holdings and static prices.
 
 ## Architecture
 
@@ -40,19 +31,18 @@ All drift calculation and order generation is pure domain logic with no framewor
 
 ## Tech Stack
 
-| Layer | Technology | Why |
-|---|---|---|
-| Runtime | ASP.NET Core 10 (.NET 10 LTS) | Enterprise .NET standard; Minimal API eliminates controller boilerplate |
-| Architecture | MediatR 12 (CQRS, vertical slices) | One handler per feature; avoids service-layer sprawl |
-| ORM | EF Core 10 + Npgsql | Fluent API config, typed migrations, PostgreSQL-native types |
-| Database | PostgreSQL 16 | Reliable, decimal-safe arithmetic (no float rounding in financial math) |
-| Auth | JWT HS256 (JwtBearer 10) | Stateless; UserId claim scopes every query to the calling user |
-| Testing | xUnit + TestContainers.PostgreSql + FluentAssertions | Integration tests hit a real PostgreSQL container, not SQLite or mocks |
-| Infra | Docker on EC2, deployed over SSM | Shares one `t3.small` with five other demos behind the same Caddy, which terminates TLS; OIDC GitHub Actions deploy (no stored credentials) |
+| Layer | Technology |
+| --- | --- |
+| API | C#, ASP.NET Core 10 |
+| Application | MediatR, CQRS, vertical slices |
+| Persistence | EF Core 10, Npgsql, PostgreSQL 16 |
+| Authentication | JWT HS256 |
+| Testing | xUnit, Testcontainers, FluentAssertions |
+| Deployment | Docker, AWS EC2, ECR, SSM, Caddy |
 
 ## API Reference
 
-Everything under `/api` requires `Authorization: Bearer <jwt>` except the two demo routes below, which sit outside the authorized group because one is where a token comes from and the other is the price list the page needs before it has one.
+Portfolio endpoints require a bearer token. The public demo endpoints provide a scoped token and sample prices.
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
@@ -92,7 +82,7 @@ curl -X POST http://localhost:8080/api/portfolios/{id}/holdings \
     "lots": [{ "shares": 100, "costBasisPerShare": 230.00, "purchasedAt": "2024-01-15" }]
   }'
 
-# Check drift with today's prices
+# Check drift with sample prices
 curl -X POST http://localhost:8080/api/portfolios/{id}/drift \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -133,63 +123,40 @@ Generate a test token:
 jwt encode --secret "your-secret" --sub "user-id-1"
 ```
 
-## Running Tests
+## Testing
+
+Run with Docker available for PostgreSQL Testcontainers:
 
 ```bash
-# Requires Docker (TestContainers spins up postgres:16-alpine)
 dotnet test
 ```
 
-Tests: 24 unit (domain logic, no DB) + 32 integration (real PostgreSQL via TestContainers), which is the 56 the badge reports. Counted by namespace from `dotnet test --list-tests`, because a `[Theory]` counts once in the source and once per case in the runner, which is how an earlier version of this sentence ended up claiming 18 and 41 against a badge of 42. CI fails the build when the badge disagrees with the runner's total. Nothing checks this sentence.
+The repository reports 56 tests: 24 unit tests and 32 integration tests. CI enforces minimum coverage of 98% for lines and 78% for branches and uploads a Cobertura report. These thresholds are CI requirements, not measured coverage results.
 
-Coverage is collected on that same run, not a second one, because a second `dotnet test` re-pulls the testcontainer and roughly doubles the job. CI prints both rates, fails below a 98% line floor or a 78% branch floor, and uploads the Cobertura report as an artifact. **The floors are the claim, not the figures.** Measured coverage is reported in CI rather than pinned here or in a badge, because it changes with commits.
+## Domain calculations
 
-Historically, branch coverage was 25 points below line, which is where an untested conditional shows up first, and it was in the Cobertura report all along with nothing gating it. The line floor started at 90, which left six points of slack a real regression could have landed inside. `coverlet.collector` had been declared and never invoked before any of this, so the numbers existed and nothing could see them.
-
-Three decisions have their own records: [MediatR over controllers](docs/adr/ADR-001-mediatr-over-controllers.md), [TestContainers over SQLite](docs/adr/ADR-002-testcontainers-over-sqlite.md), and [per-column numeric scale](docs/adr/ADR-003-numeric-precision-for-financial-values.md).
+- Drift percentage: `(actual_weight - target_weight) * 100`.
+- Shares to trade: `abs(target_value - actual_value) / price`.
+- Target weights must sum to 1.0 within a tolerance of 0.001.
+- PostgreSQL stores weights as `numeric(8,6)`.
+- Sells are sequenced before buys; additional cash may still be required.
 
 ## Deployment
 
-Every push to `main` deploys: CI builds the image, pushes it to ECR, and
-`.github/workflows/deploy.yml` restarts the container over SSM on the shared
-instance.
+Pushes to main deploy through GitHub Actions, ECR and SSM using OIDC authentication. The running service shares an EC2 instance with other demos. The dedicated-instance Terraform configuration is documented separately in the [deployment runbook](infra/README.md).
 
-The Terraform under `infra/terraform/` describes a dedicated instance that is
-not what runs. See [infra/README.md](infra/README.md), which says so in its
-first line.
+## Known limitations
 
-Outputs the EC2 public IP and ECR repository URL. See [infra/README.md](infra/README.md) for full deployment steps including OIDC setup.
+- Prices are supplied by callers; there is no live market data integration.
+- Orders are proposals and are not executed by the application.
+- Only positions outside the drift tolerance are traded, so plans may require additional cash.
+- FIFO lot assignment and per-IP rate limiting are not implemented.
+- Demo sessions share a 500-user capacity limit and expire after two hours.
+- The API and database run on a single instance without redundancy.
 
-## Domain Design Notes
+## Documentation
 
-**Drift formula:** `drift_pct = (actual_weight - target_weight) * 100`. A position is out-of-band when `|drift_pct| > drift_tolerance_pct`.
-
-**Order sizing:** `shares_to_trade = |target_value - actual_value| / price`. Sells generated first, so a broker executing in order frees cash before spending it. That is ordering, not sufficiency: see Known Limitations.
-
-**Weight validation:** Target allocations are validated to sum to 1.0 at portfolio creation (tolerance: 0.001). The database stores weights as `numeric(8,6)` to avoid floating-point drift.
-
-**Per-user isolation:** Every query filters on `UserId` extracted from the JWT `sub` claim. A user can only see and modify their own portfolios.
-
-## Demo
-
-The page at `/` runs against the real API. Every route here needs a bearer token and nothing issued one, so there was no way to show the thing working.
-
-`POST /api/demo/session` mints a genuine token for a throwaway user and seeds it a portfolio that is already out of band. A read-only bypass would have been less code and would have demonstrated nothing: the point worth showing is that two visitors in two tabs cannot reach each other's holdings, which is what every query filtering by user id at the EF level buys you.
-
-The sample portfolio is a drifted three-fund: equities have run, bonds have lagged. VNQ is left inside the tolerance band on purpose, because a portfolio where every line is flagged does not show that the band does anything.
-
-| Variable | Default | What it does |
-| --- | --- | --- |
-| `DEMO_SESSION_CAP` | `500` | An anonymous route that writes rows needs a ceiling. Past it the route refuses until older sessions expire. |
-
-The cap alone would not have held. A demo token is a real token, so a visitor could call `POST /portfolios` directly and write rows until the ceiling locked every later visitor out: a door with a cap on it next to an open window. Demo tokens carry a `principal_kind` claim, and the two create endpoints require its absence. They keep read, drift and rebalance, which is the whole surface the page drives. The cap counts distinct demo users rather than rows, so it measures sessions handed out and not what any one of them managed to write.
-
-Prices are static. A live quote feed would make the demo depend on a vendor, a key and a budget, and the arithmetic being shown is no more convincing for the prices being today's.
-
-## Known Limitations
-
-- Prices are caller-supplied: there is no market data integration. The caller is responsible for providing current prices at drift/rebalance time.
-- Rate limiting is not implemented, and one route is anonymous. `POST /api/demo/session` is declared above the `RequireAuthorization` group so a visitor can mint a token, and it writes a portfolio and holdings. The control is `DEMO_SESSION_CAP`, one global pool of 500 distinct demo users. That pool is a rolling window rather than a latch: each call first deletes demo portfolios older than the two-hour token lifetime, so a full cap recovers on its own instead of refusing every visitor until rows are cleared by hand. There is still no per-IP throttle, so a script can hold the whole pool for two hours at a time. Every other route needs a token.
-- The generated plan is not cash-neutral. `RebalancingEngine` trades only positions outside the drift tolerance, which is the point of having a tolerance, so an overweight position that is still in band is never sold. On the seeded demo that is VNQ: $8,383.75 held against a $7,875.08 target, $508.68 of excess left alone, and the plan it produces sells $11,443.70 against $11,952.37 of buys. The $508.67 difference has to come from outside the portfolio. Sells are sequenced first so a broker frees cash before spending it, but that is ordering and not sufficiency.
-- Lot-level FIFO sell assignment (tax-loss harvesting order) is not implemented. Orders specify share counts only.
-- The API and its database sit on one instance, and that Postgres container serves two other demos from their own databases. There is no redundancy: losing the box loses the service and the data together.
+- [Detailed engineering reference](README-engineering-reference.md)
+- [MediatR over controllers](docs/adr/ADR-001-mediatr-over-controllers.md)
+- [Testcontainers over SQLite](docs/adr/ADR-002-testcontainers-over-sqlite.md)
+- [Numeric precision](docs/adr/ADR-003-numeric-precision-for-financial-values.md)
