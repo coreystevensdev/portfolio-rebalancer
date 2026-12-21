@@ -7,7 +7,7 @@ A REST API for investment portfolio drift detection and rebalancing order genera
 
 **[Try it: rebalancer.coreystevens.dev](https://rebalancer.coreystevens.dev/)**: the page holds a real bearer token, so opening a second tab gets a different user who cannot read the first one's holdings. Swagger is at [/swagger](https://rebalancer.coreystevens.dev/swagger).
 
-Deployed from `main` on every push (see [Deployment](#deployment)), or spin up locally with `docker compose up`.
+Deployment follows successful CI on `main` (see [Deployment](#deployment)), or spin up locally with `docker compose up`.
 
 ## Engineering at a glance
 
@@ -46,7 +46,7 @@ All drift calculation and order generation is pure domain logic with no framewor
 | Architecture | MediatR 12 (CQRS, vertical slices) | One handler per feature; avoids service-layer sprawl |
 | ORM | EF Core 10 + Npgsql | Fluent API config, typed migrations, PostgreSQL-native types |
 | Database | PostgreSQL 16 | Reliable, decimal-safe arithmetic (no float rounding in financial math) |
-| Auth | JWT HS256 (JwtBearer 10) | Stateless; UserId claim scopes every query to the calling user |
+| Auth | JWT HS256 (JwtBearer 10) | Stateless; User identity claim scopes portfolio lookups to the calling user |
 | Testing | xUnit + TestContainers.PostgreSql + FluentAssertions | Integration tests hit a real PostgreSQL container, not SQLite or mocks |
 | Infra | Docker on EC2, deployed over SSM | Shares one `t3.small` with five other demos behind the same Caddy, which terminates TLS; OIDC GitHub Actions deploy (no stored credentials) |
 
@@ -68,6 +68,8 @@ Everything under `/api` requires `Authorization: Bearer <jwt>` except the two de
 | GET | `/api/portfolios/{id}/rebalance` | bearer | rebalancing history |
 
 ### Example: Create and rebalance
+
+Use a non-demo JWT (see Getting Started), set `TOKEN` to that token, and replace `{id}` in each URL with the portfolio ID returned by the create request.
 
 ```bash
 # Create a 60/40 portfolio with 5% drift tolerance
@@ -92,7 +94,7 @@ curl -X POST http://localhost:8080/api/portfolios/{id}/holdings \
     "lots": [{ "shares": 100, "costBasisPerShare": 230.00, "purchasedAt": "2024-01-15" }]
   }'
 
-# Check drift with today's prices
+# Check drift with sample prices
 curl -X POST http://localhost:8080/api/portfolios/{id}/drift \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -127,10 +129,10 @@ docker compose up
 
 Swagger UI: `http://localhost:8080/swagger`
 
-Generate a test token:
+For local testing, set `JWT_SECRET` in your shell to match `.env`. Generate a non-demo test token:
 ```bash
 # Using jwt-cli (brew install mike-engel/jwt-cli/jwt)
-jwt encode --secret "your-secret" --sub "user-id-1"
+jwt encode --secret "$JWT_SECRET" --sub "user-id-1"
 ```
 
 ## Running Tests
@@ -140,9 +142,7 @@ jwt encode --secret "your-secret" --sub "user-id-1"
 dotnet test
 ```
 
-Tests: 24 unit (domain logic, no DB) + 32 integration (real PostgreSQL via TestContainers), which is the 56 the badge reports. Counted by namespace from `dotnet test --list-tests`, because a `[Theory]` counts once in the source and once per case in the runner, which is how an earlier version of this sentence ended up claiming 18 and 41 against a badge of 42. CI fails the build when the badge disagrees with the runner's total. Nothing checks this sentence.
-
-Coverage is collected on that same run, not a second one, because a second `dotnet test` re-pulls the testcontainer and roughly doubles the job. CI prints both rates, fails below a 98% line floor or a 78% branch floor, and uploads the Cobertura report as an artifact. **The floors are the claim, not the figures.** Measured coverage is reported in CI rather than pinned here or in a badge, because it changes with commits.
+The [December 7, 2026 CI run](https://github.com/coreystevensdev/portfolio-rebalancer/actions/runs/47893413061) passed all 56 tests (24 domain unit tests and 32 API integration tests using PostgreSQL Testcontainers). It measured 98.61% line coverage and 78.88% branch coverage. These are historical measurements; CI checks the README badge against the runner's total and enforces coverage floors of 98% line and 78% branch. The same test run produces the Cobertura artifact; no second test run is required.
 
 Historically, branch coverage was 25 points below line, which is where an untested conditional shows up first, and it was in the Cobertura report all along with nothing gating it. The line floor started at 90, which left six points of slack a real regression could have landed inside. `coverlet.collector` had been declared and never invoked before any of this, so the numbers existed and nothing could see them.
 
@@ -150,33 +150,27 @@ Three decisions have their own records: [MediatR over controllers](docs/adr/ADR-
 
 ## Deployment
 
-Every push to `main` deploys: CI builds the image, pushes it to ECR, and
-`.github/workflows/deploy.yml` restarts the container over SSM on the shared
-instance.
+Successful push-triggered CI on `main` starts the [deployment workflow](.github/workflows/deploy.yml). The workflow builds the image, pushes it to ECR and restarts the container over SSM on the shared instance, then checks health. AWS access uses OIDC.
 
-The Terraform under `infra/terraform/` describes a dedicated instance that is
-not what runs. See [infra/README.md](infra/README.md), which says so in its
-first line.
-
-Outputs the EC2 public IP and ECR repository URL. See [infra/README.md](infra/README.md) for full deployment steps including OIDC setup.
+The Terraform under `infra/terraform/` describes an alternative dedicated instance, not the live topology. The Helm chart is likewise not used for the live service. See [infrastructure notes](infra/README.md) for details; the workflow is the authoritative live deployment path.
 
 ## Domain Design Notes
 
-**Drift formula:** `drift_pct = (actual_weight - target_weight) * 100`. A position is out-of-band when `|drift_pct| > drift_tolerance_pct`.
+**Drift formula:** `drift_pct = (actual_weight - target_weight) * 100`. A position is out-of-band when `|drift_pct| > drift_tolerance_pct`. Only target tickers are included in the calculations; holdings outside the target allocation are not included in the valuation.
 
 **Order sizing:** `shares_to_trade = |target_value - actual_value| / price`. Sells generated first, so a broker executing in order frees cash before spending it. That is ordering, not sufficiency: see Known Limitations.
 
 **Weight validation:** Target allocations are validated to sum to 1.0 at portfolio creation (tolerance: 0.001). The database stores weights as `numeric(8,6)` to avoid floating-point drift.
 
-**Per-user isolation:** Every query filters on `UserId` extracted from the JWT `sub` claim. A user can only see and modify their own portfolios.
+**Per-user isolation:** Portfolio handlers scope lookups to the authenticated user ID (mapped from the JWT subject or name identifier claim). A user can only see and modify their own portfolios.
 
 ## Demo
 
-The page at `/` runs against the real API. Every route here needs a bearer token and nothing issued one, so there was no way to show the thing working.
+The page at `/` runs against the real API. Portfolio operations require a bearer token, which the public demo session endpoint provides.
 
 `POST /api/demo/session` mints a genuine token for a throwaway user and seeds it a portfolio that is already out of band. A read-only bypass would have been less code and would have demonstrated nothing: the point worth showing is that two visitors in two tabs cannot reach each other's holdings, which is what every query filtering by user id at the EF level buys you.
 
-The sample portfolio is a drifted three-fund: equities have run, bonds have lagged. VNQ is left inside the tolerance band on purpose, because a portfolio where every line is flagged does not show that the band does anything.
+The sample portfolio contains four funds (VTI, VXUS, BND and VNQ): equities have run and bonds have lagged. VNQ is left inside the tolerance band on purpose, because a portfolio where every line is flagged does not show that the band does anything.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -189,7 +183,7 @@ Prices are static. A live quote feed would make the demo depend on a vendor, a k
 ## Known Limitations
 
 - Prices are caller-supplied: there is no market data integration. The caller is responsible for providing current prices at drift/rebalance time.
-- Rate limiting is not implemented, and one route is anonymous. `POST /api/demo/session` is declared above the `RequireAuthorization` group so a visitor can mint a token, and it writes a portfolio and holdings. The control is `DEMO_SESSION_CAP`, one global pool of 500 distinct demo users. That pool is a rolling window rather than a latch: each call first deletes demo portfolios older than the two-hour token lifetime, so a full cap recovers on its own instead of refusing every visitor until rows are cleared by hand. There is still no per-IP throttle, so a script can hold the whole pool for two hours at a time. Every other route needs a token.
+- Per-IP rate limiting is not implemented; the session-creation route is anonymous. `POST /api/demo/session` is declared above the `RequireAuthorization` group so a visitor can mint a token, and it writes a portfolio and holdings. The control is `DEMO_SESSION_CAP`, one global pool of 500 distinct demo users. That pool is a rolling window rather than a latch: each call first deletes demo portfolios older than the two-hour token lifetime, so a full cap recovers on its own instead of refusing every visitor until rows are cleared by hand. There is still no per-IP throttle, so a script can hold the whole pool for two hours at a time. Portfolio routes require a token; demo prices, health, metrics and Swagger remain public.
 - The generated plan is not cash-neutral. `RebalancingEngine` trades only positions outside the drift tolerance, which is the point of having a tolerance, so an overweight position that is still in band is never sold. On the seeded demo that is VNQ: $8,383.75 held against a $7,875.08 target, $508.68 of excess left alone, and the plan it produces sells $11,443.70 against $11,952.37 of buys. The $508.67 difference has to come from outside the portfolio. Sells are sequenced first so a broker frees cash before spending it, but that is ordering and not sufficiency.
 - Lot-level FIFO sell assignment (tax-loss harvesting order) is not implemented. Orders specify share counts only.
 - The API and its database sit on one instance, and that Postgres container serves two other demos from their own databases. There is no redundancy: losing the box loses the service and the data together.
