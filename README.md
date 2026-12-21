@@ -7,13 +7,14 @@ Portfolio Rebalancer is a C# REST API for tracking investment holdings, measurin
 
 [Live demo](https://rebalancer.coreystevens.dev/) · [Swagger API](https://rebalancer.coreystevens.dev/swagger)
 
-## Features
+## Engineering highlights
 
 - Store target allocations, drift tolerances and purchase lots.
 - Calculate position weights and drift using supplied prices.
 - Generate proposed buy and sell orders and retain rebalancing history.
 - Scope portfolio access to the authenticated user through JWT claims.
-- Create isolated demo sessions with seeded holdings and static prices.
+- Create isolated demo sessions with seeded holdings and static prices; demo tokens cannot create portfolios or holdings.
+- Use decimal arithmetic and PostgreSQL numeric columns for financial values.
 
 ## Architecture
 
@@ -27,7 +28,7 @@ flowchart TD
     F --> G[(PostgreSQL 16)]
 ```
 
-All drift calculation and order generation is pure domain logic with no framework dependencies. Handlers are thin: load from DB, call domain service, persist result, return DTO.
+All drift calculation and order generation is pure domain logic with no framework dependencies. Handlers load data, invoke domain logic, persist results where needed and return DTOs.
 
 ## Tech Stack
 
@@ -57,55 +58,7 @@ Portfolio endpoints require a bearer token. The public demo endpoints provide a 
 | POST | `/api/portfolios/{id}/rebalance` | bearer | generate and persist rebalancing orders |
 | GET | `/api/portfolios/{id}/rebalance` | bearer | rebalancing history |
 
-### Example: Create and rebalance
-
-```bash
-# Create a 60/40 portfolio with 5% drift tolerance
-curl -X POST http://localhost:8080/api/portfolios \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Core Portfolio",
-    "driftTolerancePct": 5.0,
-    "allocations": [
-      { "ticker": "VTI", "weight": 0.6 },
-      { "ticker": "BND", "weight": 0.4 }
-    ]
-  }'
-
-# Add a holding
-curl -X POST http://localhost:8080/api/portfolios/{id}/holdings \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "ticker": "VTI",
-    "lots": [{ "shares": 100, "costBasisPerShare": 230.00, "purchasedAt": "2024-01-15" }]
-  }'
-
-# Check drift with sample prices
-curl -X POST http://localhost:8080/api/portfolios/{id}/drift \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{ "prices": { "VTI": 255.40, "BND": 74.20 } }'
-
-# Generate rebalancing orders (persisted to history)
-curl -X POST http://localhost:8080/api/portfolios/{id}/rebalance \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{ "prices": { "VTI": 255.40, "BND": 74.20 } }'
-```
-
-**Drift response:**
-```json
-{
-  "totalPortfolioValue": 25540.00,
-  "anyOutOfBand": true,
-  "positions": [
-    { "ticker": "VTI", "targetWeight": 0.6, "actualWeight": 1.0, "driftPct": 40.0, "isOutOfBand": true, "shares": 100, "marketValue": 25540.00 },
-    { "ticker": "BND", "targetWeight": 0.4, "actualWeight": 0.0, "driftPct": -40.0, "isOutOfBand": true, "shares": 0, "marketValue": 0.00 }
-  ]
-}
-```
+For an authenticated create/holdings/drift/rebalance example and sample response, see the [engineering reference](README-engineering-reference.md#example-create-and-rebalance). To try the seeded portfolio, open the demo or call `POST /api/demo/session` for a token and portfolio ID.
 
 ## Getting Started
 
@@ -117,10 +70,10 @@ docker compose up
 
 Swagger UI: `http://localhost:8080/swagger`
 
-Generate a test token:
+For local testing, set `JWT_SECRET` in your shell to the same value as `.env`. Generate a non-demo test token:
 ```bash
 # Using jwt-cli (brew install mike-engel/jwt-cli/jwt)
-jwt encode --secret "your-secret" --sub "user-id-1"
+jwt encode --secret "$JWT_SECRET" --sub "user-id-1"
 ```
 
 ## Testing
@@ -131,7 +84,7 @@ Run with Docker available for PostgreSQL Testcontainers:
 dotnet test
 ```
 
-The repository reports 56 tests: 24 unit tests and 32 integration tests. CI enforces minimum coverage of 98% for lines and 78% for branches and uploads a Cobertura report. These thresholds are CI requirements, not measured coverage results.
+The [December 7, 2026 CI run](https://github.com/coreystevensdev/portfolio-rebalancer/actions/runs/47893413061) passed 56 tests (24 domain unit tests, 32 API integration tests) with 98.61% line and 78.88% branch coverage. CI enforces floors of 98% line and 78% branch coverage and uploads a Cobertura report. These are historical results, not a guarantee for later commits.
 
 ## Domain calculations
 
@@ -143,15 +96,15 @@ The repository reports 56 tests: 24 unit tests and 32 integration tests. CI enfo
 
 ## Deployment
 
-Pushes to main deploy through GitHub Actions, ECR and SSM using OIDC authentication. The running service shares an EC2 instance with other demos. The dedicated-instance Terraform configuration is documented separately in the [deployment runbook](infra/README.md).
+Successful CI on `main` triggers the [AWS deployment workflow](.github/workflows/deploy.yml), using OIDC, ECR and SSM. The service shares an EC2 instance with other demos behind Caddy. The [infrastructure notes](infra/README.md) describe an alternative Terraform/Helm setup, not the live deployment.
 
 ## Known limitations
 
 - Prices are supplied by callers; there is no live market data integration.
 - Orders are proposals and are not executed by the application.
 - Only positions outside the drift tolerance are traded, so plans may require additional cash.
-- FIFO lot assignment and per-IP rate limiting are not implemented.
-- Demo sessions share a 500-user capacity limit and expire after two hours.
+- FIFO lot assignment and per-IP rate limiting are not implemented. Drift calculations consider target tickers only.
+- Demo tokens expire after two hours; session creation cleans up expired rows and checks a configurable 500-user default cap (not a per-IP throttle).
 - The API and database run on a single instance without redundancy.
 
 ## Documentation
