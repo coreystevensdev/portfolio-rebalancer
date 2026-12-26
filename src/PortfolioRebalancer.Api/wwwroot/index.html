@@ -329,7 +329,7 @@ async function start() {
     $("tolText").textContent = `${tolerance} point band`;
 
     $("sess").innerHTML = `Session user <b>${esc(session.userId)}</b> &middot; portfolio <b>${esc(portfolioId)}</b>`;
-    $("auth").textContent = `Every request on this page carried a bearer token for ${session.userId}. Open a second tab and it gets a different user, which cannot read this one's holdings.`;
+    $("auth").textContent = `Every request after the first carried a bearer token for ${session.userId}. Open a second tab and it gets a different user, which cannot read this one's holdings.`;
 
     renderDrift(await api(`/api/portfolios/${portfolioId}/drift`, {
       method: "POST", body: JSON.stringify({prices}),
