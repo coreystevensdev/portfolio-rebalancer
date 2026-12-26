@@ -135,8 +135,8 @@ td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align:
   width: 1px; background: var(--rule);
 }
 .track .b { position: absolute; top: 4px; height: 14px; border-radius: 1px; }
-.track .b.over { background: var(--over); left: 50%; }
-.track .b.under { background: var(--under); right: 50%; }
+.track .b.over { background: var(--over); }
+.track .b.under { background: var(--under); }
 .track .b.inband { background: var(--inband); }
 
 .tag {
@@ -286,7 +286,7 @@ function renderDrift(report) {
       <td class="tk">${esc(p.ticker)}</td>
       <td class="n">${esc(pct(p.targetWeight))}</td>
       <td class="n">${esc(pct(p.actualWeight))}</td>
-      <td class="driftcell"><div class="track"><div class="b ${kind}" style="width:${width}%"></div></div></td>
+      <td class="driftcell"><div class="track"><div class="b ${kind}" style="width:${width}%;${d < 0 ? "right" : "left"}:50%"></div></div></td>
       <td class="n">${esc(usd(p.marketValue))}</td>
       <td><span class="tag ${kind}">${kind === "inband" ? "in band " + esc(pts(d)) : (d > 0 ? "over " + esc(pts(d)) : "under " + esc(pts(d)))}</span></td>
     </tr>`;
