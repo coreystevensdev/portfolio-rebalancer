@@ -25,9 +25,14 @@ Each fund gets a target share, and one limit says how far any of them may stray.
 ## Architecture
 
 ```mermaid
-flowchart LR
-    C["Web page or<br/>another program"] --> A["API checks<br/>who is asking"]
-    A --> H["One handler<br/>per request"]
+---
+config:
+  flowchart:
+    wrappingWidth: 280
+---
+flowchart TB
+    C["Web page or another program"] --> A["API checks who is asking"]
+    A --> H["One handler per request"]
     H --> D["Drift and order rules<br/>in plain C#"]
     H --> P[("PostgreSQL<br/>portfolios and history")]
 ```
