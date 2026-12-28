@@ -1,7 +1,9 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -266,6 +268,17 @@ public class DemoSessionTests : IAsyncLifetime
 
         res.StatusCode.Should().Be(HttpStatusCode.OK);
         res.Content.Headers.ContentType!.MediaType.Should().Be("text/html");
+
+        var image = Regex.Match(await res.Content.ReadAsStringAsync(),
+            "<meta property=\"og:image\" content=\"https://rebalancer\\.coreystevens\\.dev(/[^\"]+)\">");
+        image.Success.Should().BeTrue("a shared link has no picture without an absolute og:image");
+        var preview = await _client.GetAsync(image.Groups[1].Value);
+        preview.StatusCode.Should().Be(HttpStatusCode.OK);
+        preview.Content.Headers.ContentType!.MediaType.Should().Be("image/png");
+        // Width and height sit at fixed offsets in a PNG's first chunk.
+        var png = await preview.Content.ReadAsByteArrayAsync();
+        BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)).Should().Be(1200);
+        BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20)).Should().Be(630);
     }
 
     [Fact]
